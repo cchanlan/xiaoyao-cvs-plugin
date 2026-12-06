@@ -63,13 +63,13 @@ class GsCfg {
 	 *
 	 * genshin 绑定库里一个通行证会挂多个角色，本插件 yaml 按角色 uid 存。
 	 * 凭证失效要按**通行证**删（同通行证的其它角色也一起失效），所以先在这里做 uid → ltuid 的换算。
-	 * 传 uid 取不到时回落到 isMain 那条；都取不到返回空串。
+	 * 显式传 UID 时仅精确查找，未命中返回空串；未传 UID 才读取 isMain。
 	 */
 	getBingLtuid(userId, uid = '') {
 		let file = `./data/MysCookie/${userId}.yaml`
 		try {
 			let ck = YAML.parse(fs.readFileSync(file, 'utf-8')) || {}
-			if (uid && ck[String(uid)]?.ltuid) return String(ck[String(uid)].ltuid)
+			if (uid) return String(ck[String(uid)]?.ltuid || '')
 			for (let k in ck) {
 				if (ck[k]?.isMain && ck[k]?.ltuid) return String(ck[k].ltuid)
 			}

@@ -1,30 +1,8 @@
 /**
- * #删除ck 同步钩子
- *
- * genshin 的 #删除ck 只删它自己的一部分数据，不会清理本插件 data/yaml 里的 stoken，
- * 也不会把 genshin 自己的残留清干净（详见下面 purgeGenshinUser 的注释）。
- * 本钩子补上这两件事。
- *
- * 做法（不改 genshin 一行）：
- *  1. 注册同一条 #删除ck 正则，priority 290 低于 genshin(300) → 本钩子先执行；
- *  2. 劫持本次事件的 `e.reply`（genshin 的 `this.reply()` 最终就是调它），
- *     原样透传，但从它发出的「绑定Cookie已删除」那段文案里读出被删的 uid；
- *  3. 读到 uid 后等 XHH_GRACE_MS 再清理（给 xhh-TL 留读指纹的时间）。
- *
- * ⚠️ 为什么是「读它的回复」而不是别的：
- *  - 自己复刻 genshin 的判据去猜要删哪个通行证 → **实测会猜错**
- *    （主人 `#删除ck` 时 genshin 删的是 A，钩子算出 B：该删的没删、不该删的被删了）；
- *  - 观察 `data/MysCookie/<QQ>.yaml` 的变化 → 也**不行**，那个文件不是 genshin 的实时
- *    数据源（实测用户删除后该文件纹丝不动），真正的库在 SQLite。
- *  genshin 自己发出来的那句「绑定Cookie已删除 + 每个游戏被删的 uid」才是唯一权威，
- *  直接读它，不要去猜、也不要去追它的存储实现。
- *
- * ⚠️ 为什么要等 XHH_GRACE_MS 才清：xhh-TL 的 delCkHook 也在监听同一个 #删除ck，
- * 它会从本插件 yaml 里读走被删账号的 stoken 作为「指纹」记进自己的已删名单，
- * 日后用户重新扫码时靠指纹变化自愈。如果本插件先把 yaml 条目删了，它只会记到空指纹，
- * 自愈就永久失效（重新扫码了体力还是查不出来）。它最多轮询 8s，所以延后 9s 再清。
- *
- * 无 genshin 的环境：没人能发出 #删除ck（该指令由 genshin 注册），本钩子永不触发，零副作用。
+ * 在 genshin 确认删除后，同步清理它回复中点名的 UID。
+ * 删除前记录 UID 的准确属主；禁止从默认账号或旧文件猜测通行证。
+ * 等待 9 秒供小火花读取删除指纹，期间重新绑定的账号和凭据必须保留。
+ * 绑定库及内存缓存交给 genshin 自己维护，不再绕过模型直接删数据库行。
  */
 
 import plugin from '../../../lib/plugins/plugin.js'
@@ -51,109 +29,37 @@ async function loadGenshin(relPath) {
 	}
 }
 
-/**
- * 补删 genshin 侧的残留 —— 四处都要动，缺一处账号就会「删了又活」：
- *
- * ⚠️ 这是 genshin 的缺口（2026-09-28 主人实测：删了 ck，体力插件照样查得到）：
- *  1. `Users.ltuids` —— 它的 `#删除ck` **完全不管**这个字段
- *  2. `Users.games` —— **体力插件就是从这个字段读 uid 的**
- *     （xhh-TL `utils/userBind.js`：`games[g].uid` 与 `games[g].data` 都会被注册成可查 UID）。
- *     它跟 ltuids 是**两个独立字段**，只清一个另一个还会把账号顶出来。
- *  3. `MysUsers` 行 —— 它的 `del()` 有时没删干净
- *  4. `data/MysCookie/<QQ>.yaml` + `temp/MysCookieBak/<QQ>.yaml` —— **重启复活的关键**：
- *     genshin 的 `init()` 每次都跑 `loadOldDataV3()`，把 `data/MysCookie` 下的 yaml
- *     **回灌进 SQLite**（`loadOldData()`），回灌完把源文件**移到** `temp/MysCookieBak/`。
- *     所以两个位置都要清，否则下一次回灌/重启又活过来。
- *
- * ⚠️ 只按「被删的 uid」清，**不要**按通行证去反推 uid 列表 ——
- * 早先的实现把 `MysUsers.uids` 里的 uid 全当死账号，结果误删了同一 QQ 下**另一个有效通行证**的账号。
- * genshin 回复里点名的 uid 才是唯一依据。
- *
- * @param {string} qq QQ 号
- * @param {Set<string>} deadUids genshin 回复里点名的、本次被删的 uid
- * @param {Set<string>} deadLtuids 这些 uid 对应的通行证（用于清 ltuids / MysCookie）
- */
-async function purgeGenshinUser(qq, deadUids, deadLtuids) {
+/** 清除本次已删除 UID 的注册/旧迁移文件残留，不直接修改账号行。 */
+async function purgeGenshinUser(qq, deadUids) {
 	let fixed = false
 
-	// ① Users 表：ltuids 与 games 是两个独立字段，都要清
+	// 原生命令已维护 mysUsers/ltuids；这里只清回复中已删除 UID 的注册残留。
+	// 必须经 NoteUser 保存，避免直接 SQL 留下仍指向旧账号的内存对象。
 	try {
-		let UserDB = await loadGenshin('model/db/UserDB.js')
-		let db = UserDB && (await UserDB.find(qq, 'qq'))
-		if (db) {
-			let changed = false
-
-			let before = String(db.ltuids || '')
-			let after = before.split(',')
-				.map(s => s.trim())
-				.filter(ltuid => ltuid && !deadLtuids.has(ltuid))
-				.join(',')
-			if (after !== before) {
-				db.ltuids = after
+		const NoteUser = await loadGenshin('model/mys/NoteUser.js')
+		const user = NoteUser && await NoteUser.create(qq)
+		let changed = false
+		for (const ds of Object.values(user?._games || {})) {
+			if (ds.uid && deadUids.has(String(ds.uid))) {
+				ds.uid = ''
 				changed = true
-				logger.mark(`[xiaoyao][删除ck同步] 已清理 Users.ltuids: ${before} → ${after || '(空)'}`)
 			}
-
-			// ⚠️ games 是 sequelize 的 JSON 列，取出来可能已经是对象（不是字符串），
-			// 直接 JSON.parse 会抛「Unexpected token o」，于是整个 games 分支被跳过
-			let games = db.games
-			if (typeof games === 'string') {
-				try {
-					games = JSON.parse(games)
-				} catch (err) {
-					games = {}
-				}
-			}
-			if (!games || typeof games !== 'object') games = {}
-			let gamesChanged = false
-			for (const g of Object.keys(games)) {
-				const ds = games[g] || {}
-				if (ds.uid && deadUids.has(String(ds.uid))) {
-					delete ds.uid
-					gamesChanged = true
-				}
-				if (ds.data) {
-					for (const uid of Object.keys(ds.data)) {
-						if (deadUids.has(String(uid))) {
-							delete ds.data[uid]
-							gamesChanged = true
-						}
-					}
-				}
-			}
-			if (gamesChanged) {
-				db.games = games
-				changed = true
-				logger.mark(`[xiaoyao][删除ck同步] 已清理 Users.games 里的 ${[...deadUids].join(',')}`)
-			}
-
-			if (changed) {
-				await db.save()
-				fixed = true
-			}
-		}
-	} catch (err) {
-		logger.debug(`[xiaoyao][删除ck同步] 清理 genshin Users 表失败: ${err?.message}`)
-	}
-
-	// ② MysUsers 行
-	try {
-		let MysUserDB = await loadGenshin('model/db/MysUserDB.js')
-		if (MysUserDB) {
-			for (const ltuid of deadLtuids) {
-				let row = await MysUserDB.find(ltuid)
-				if (row) {
-					await row.destroy()
-					logger.mark(`[xiaoyao][删除ck同步] 已清理 MysUsers 残留: ${ltuid}`)
-					fixed = true
+			for (const uid of Object.keys(ds.data || {})) {
+				if (deadUids.has(String(uid))) {
+					delete ds.data[uid]
+					changed = true
 				}
 			}
 		}
+		if (changed) {
+			await user.save()
+			fixed = true
+		}
 	} catch (err) {
-		logger.debug(`[xiaoyao][删除ck同步] 清理 genshin MysUsers 表失败: ${err?.message}`)
+		logger.debug(`[xiaoyao][删除ck同步] 清理 UID 残留失败: ${err?.message}`)
 	}
 
-	// ③ MysCookie 的两个位置（源目录 + 回灌后的备份目录），不清重启会复活
+	// 旧迁移文件的两个位置也仅清理本次被删 UID，防止旧版本回灌。
 	for (const rel of [`data/MysCookie/${qq}.yaml`, `temp/MysCookieBak/${qq}.yaml`]) {
 		try {
 			let file = `${_path}/${rel}`
@@ -161,7 +67,7 @@ async function purgeGenshinUser(qq, deadUids, deadLtuids) {
 			let raw = YAML.parse(fs.readFileSync(file, 'utf-8')) || {}
 			let changed = false
 			for (let uid of Object.keys(raw)) {
-				if (deadLtuids.has(String(raw[uid]?.ltuid || '')) || deadUids.has(String(uid))) {
+				if (deadUids.has(String(uid))) {
 					delete raw[uid]
 					changed = true
 				}
@@ -206,15 +112,35 @@ export class DelCkSync extends plugin {
 			// 本插件没绑过 stoken，没什么可清的
 			if (!Object.keys(data || {}).length) return false
 
+			// 删除前的实时绑定才是 UID 属主依据，不能在删除后回退到另一个主账号。
+			const snapshot = { owners: {}, credentials: data }
+			const NoteUser = await loadGenshin('model/mys/NoteUser.js')
+			if (NoteUser) {
+				const user = await NoteUser.create(e)
+				for (const [ltuid, mys] of Object.entries(user.mysUsers || {})) {
+					if (!mys?.ck) continue
+					for (const list of Object.values(mys.uids || {})) {
+						if (Array.isArray(list)) for (const uid of list) snapshot.owners[String(uid)] = String(ltuid)
+					}
+				}
+			} else {
+				for (const [uid, entry] of Object.entries(data)) {
+					if (entry?.stuid) snapshot.owners[uid] = String(entry.stuid)
+				}
+			}
 			const self = this
+			let scheduled = false
 			const originReply = e.reply
 			e.reply = function (...args) {
 				try {
 					const uids = self._parseDeletedUids(self._toText(args[0]))
-					if (uids.length) {
+					if (uids.length && !scheduled) {
+						scheduled = true
 						logger.mark(`[xiaoyao][删除ck同步] 读到 genshin 删除结果: ${uids.join(',')}`)
 						// 清理由原生 reply 发出，避免再进本函数
-						setTimeout(() => self._clean(e, originReply, qq, uids), XHH_GRACE_MS)
+						setTimeout(() => self._clean(e, originReply, qq, uids, snapshot).catch(err => {
+							logger.error(`[xiaoyao][删除ck同步] 清理失败: ${err?.name || 'Error'}`)
+						}), XHH_GRACE_MS)
 					}
 				} catch (err) {
 					logger.debug(`[xiaoyao][删除ck同步] 解析回复失败: ${err?.message}`)
@@ -253,9 +179,10 @@ export class DelCkSync extends plugin {
 	_parseDeletedUids(text) {
 		if (!text || !/Cookie已删除/.test(text)) return []
 		const uids = []
-		const re = /[:：]\s*(\d{8,})/g
-		let m
-		while ((m = re.exec(text))) uids.push(m[1])
+		for (const line of text.split(/\r?\n/)) {
+			const match = line.match(/^\s*【(?:原神|星穹铁道|星铁|绝区零)】\s*[:：]\s*([\d,，、\s]+)\s*$/)
+			if (match) uids.push(...(match[1].match(/\b\d{8,10}\b/g) || []))
+		}
 		return [...new Set(uids)]
 	}
 
@@ -268,22 +195,27 @@ export class DelCkSync extends plugin {
 	 *
 	 * ⚠️ 不能因为「yaml 没清到东西」就整体 return —— 那样 genshin 的残留永远补不掉。
 	 */
-	async _clean(e, reply, qq, uids) {
+	async _clean(e, reply, qq, uids, snapshot = { owners: {}, credentials: {} }) {
 		const deadUids = new Set(uids.map(String))
-
-		// 用被删 uid 反查通行证（只认 genshin 回复里点名的那些 uid，不反推整个通行证）
-		const deadLtuids = new Set()
-		for (const uid of deadUids) {
-			const lt = gsCfg.getBingLtuid(qq, uid)
-			if (lt) deadLtuids.add(String(lt))
-		}
-
-		// ① 清本插件 yaml：按通行证删（同一通行证的其它角色也一起失效）
 		const data = await gsCfg.getUserStoken(qq)
+
+		// 延迟期间重新扫码/绑定的账号属于新状态，不执行旧删除任务。
+		const NoteUser = await loadGenshin('model/mys/NoteUser.js')
+		const user = NoteUser && await NoteUser.create(qq)
+		for (const uid of deadUids) {
+			const sid = snapshot.owners[uid]
+			const before = snapshot.credentials[uid]
+			const current = data[uid]
+			const rebound = sid && user?.mysUsers?.[sid]?.ck
+			const replaced = current && (!before || JSON.stringify(current) !== JSON.stringify(before))
+			if (rebound || replaced) deadUids.delete(uid)
+		}
+		if (!deadUids.size) return
+
+		// 只删除 genshin 结果明确列出的 UID，不按 stuid 扩散到其他条目。
 		const removed = []
 		for (const uid of Object.keys(data || {})) {
-			const stuid = String(data[uid]?.stuid || '')
-			if (deadUids.has(String(uid)) || (stuid && deadLtuids.has(stuid))) {
+			if (deadUids.has(String(uid))) {
 				delete data[uid]
 				removed.push(uid)
 			}
@@ -291,7 +223,7 @@ export class DelCkSync extends plugin {
 		if (removed.length) gsCfg.replaceStoken(qq, data)
 
 		// ② 补删 genshin 侧残留（与 yaml 是否清到东西无关）
-		const fixed = await purgeGenshinUser(qq, deadUids, deadLtuids)
+		const fixed = await purgeGenshinUser(qq, deadUids)
 
 		if (removed.length) {
 			logger.mark(`[xiaoyao][删除ck同步] qq:${qq} 已清理 yaml uid: ${removed.join(',')}`)
