@@ -10,6 +10,7 @@ import {
 } from "../components/index.js";
 import { pathToFileURL } from 'node:url'
 import { createQrRenderData } from '../model/qrTheme.js'
+import { renderQrWithFallback } from '../model/qrImage.js'
 const _path = process.cwd();
 
 export const rule = {
@@ -44,9 +45,16 @@ export async function qrCodeLogin(e, { render }) {
 	const prefixLength = sendMsg.length
 	e.reply = (msg) => { sendMsg.push(msg) }
 	try {
-		await Common.render('qrCode/index', createQrRenderData(res.data.url), {
-			e, render, scale: 1.2, retMsgId: true
+		const qrData = createQrRenderData(res.data.url)
+		const result = await renderQrWithFallback(qrData, {
+			onFallback: () => logger.warn('[扫码登录] 本地出图失败，回退 Puppeteer'),
+			renderPuppeteer: async data => {
+				await Common.render('qrCode/index', data, { e, render, scale: 1.2, retMsgId: true })
+				if (sendMsg.length === prefixLength) throw new Error('二维码渲染无结果')
+			}
 		})
+		if (result.mode === 'http') sendMsg.push(segment.image(result.image))
+		logger.debug(`[扫码登录] 出图路径：${result.mode === 'http' ? 'HTTP取码＋本地合成' : 'Puppeteer兜底'}`)
 		if (sendMsg.length === prefixLength) throw new Error('二维码渲染无结果')
 		let r = await originalReply.call(e, sendMsg)
 		utils.recallMsg(e, r, 30) // 默认30秒后撤回二维码

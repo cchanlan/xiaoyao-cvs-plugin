@@ -1,58 +1,44 @@
 {{extend defaultLayout}}
 {{block 'css'}}
 <style>
-  body {transform:scale(1.4)!important;}
-  .container {width:1040px!important;padding:0!important;margin:0;background:none!important;}
-  .login-scene {position:relative;width:1040px;height:1040px;overflow:hidden;background:#e9f2f8;color:#23384d;font-family:YS2, "Microsoft YaHei", sans-serif;}
-  .scene-window {position:absolute;inset:0;overflow:hidden;}
-  .scene-stage {position:absolute;left:0;top:0;width:1040px;height:1040px;}
-  .country-background {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:{{theme.backgroundPosition}} center;filter:brightness({{theme.backgroundBrightness}});}
-  .scene-heading {position:absolute;left:34px;right:34px;top:32px;height:112px;border-radius:24px;background:rgba(255,255,255,.94);display:flex;align-items:center;gap:22px;padding:0 28px;z-index:5;}
-  .brand-mark {color:{{theme.color}};width:58px;height:58px;flex:none;}
-  .heading-title {font-family:HWZS,YS2,sans-serif;font-size:37px;line-height:1.4;white-space:nowrap;font-weight:600;color:#203b59;}
-  .heading-subtitle {font-family:Arial,sans-serif;font-size:15px;letter-spacing:5px;margin-top:4px;color:#647c93;}
-  .character {position:absolute;left:{{theme.characterLeft}}px;top:{{theme.characterTop}}px;height:{{theme.characterHeight}}px;width:auto;z-index:{{theme.characterZ}};}
-  .qr-surface {position:absolute;left:54px;top:184px;width:608px;height:608px;background:#fff;border-radius:25px;padding:24px;z-index:3;}
-  .qr-surface canvas {display:block;width:560px;height:560px;image-rendering:pixelated;}
-  .speech {position:absolute;left:{{theme.speechLeft}}px;width:{{theme.speechWidth}}px;top:{{theme.speechTop}}px;padding:11px 12px 10px;background:rgba(255,255,255,.97);border:2px solid {{theme.color}};border-radius:30px;text-align:center;color:{{theme.color}};z-index:5;}
-  .speech:after {content:"";position:absolute;left:{{theme.speechTailLeft}}px;bottom:-13px;width:24px;height:24px;background:#fff;border-right:2px solid {{theme.color}};border-bottom:2px solid {{theme.color}};transform:rotate(45deg);border-radius:0 0 4px 0;}
-  .speech-main {font-size:23px;line-height:1.45;position:relative;z-index:1;}
-  .safety-note {position:absolute;left:54px;top:804px;width:608px;height:110px;border-radius:22px;background:rgba(255,255,255,.94);z-index:6;padding:19px 28px;display:flex;align-items:center;gap:20px;}
-  .safety-icon {width:34px;height:34px;color:{{theme.color}};flex:none;}
-  .safety-title {font-size:19px;line-height:1.5;color:#2b4056;}
-  .safety-detail {font-size:15px;line-height:1.5;margin-top:5px;color:#63778a;}
-  .fallback-scene .qr-surface {left:162px;width:716px;height:716px;}
-  .fallback-scene .qr-surface canvas {width:668px;height:668px;}
-  .fallback-scene .safety-note {left:162px;top:912px;width:716px;}
-  .fallback-instruction {position:absolute;left:0;top:150px;width:1040px;text-align:center;font-size:18px;line-height:1.5;color:{{theme.color}};}
-  .qr-source {position:absolute;visibility:hidden;left:0;top:0;}
-  .copyright {display:none!important;}
+  body { width:352px; transform:scale(1.2)!important; }
+  .container { width:352px!important; padding:0!important; margin:0; background:none!important; }
+  .container>.copyright { display:none; }
+  .login-scene { --primary:{{theme.color}}; position:relative; width:352px; height:398px; overflow:hidden; background:{{theme.soft}}; color:#27364b; font-family:YS2,"Microsoft YaHei",sans-serif; }
+  .game-background { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center; transform:scale(1.08); }
+  .scene-veil { position:absolute; inset:0; background:rgba(255,255,255,.17); }
+  .scan-panel { position:absolute; top:14px; left:20px; width:312px; height:354px; padding:12px; border-radius:16px; background:rgba(255,255,255,.94); z-index:3; }
+  .scan-caption { height:22px; display:flex; align-items:flex-start; justify-content:center; gap:6px; }
+  .scan-caption svg { width:16px; height:16px; color:var(--primary); }
+  .scan-caption p { font-size:15px; line-height:18px; color:var(--primary); }
+  .qr-surface { width:288px; height:288px; background:#fff; border-radius:8px; overflow:hidden; }
+  .qr-surface canvas { display:block; width:288px; height:288px; image-rendering:pixelated; }
+  .scan-steps { height:20px; display:flex; align-items:flex-end; justify-content:center; gap:8px; color:#728096; font-size:11px; }
+  .scan-steps b { display:inline-flex; width:14px; height:14px; align-items:center; justify-content:center; border-radius:50%; background:{{theme.soft}}; color:var(--primary); font:10px Arial,sans-serif; margin-right:3px; }
+  .scan-steps i { color:#a1aabc; font-style:normal; }
+  .scene-footer { position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap; bottom:10px; height:18px; display:flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px; background:rgba(255,255,255,.92); z-index:4; }
+  .scene-footer svg { width:13px; height:13px; color:var(--primary); }
+  .safety-note { font-size:10px; line-height:14px; color:#5d6e83; }
+  .qr-source { position:absolute; visibility:hidden; top:0; left:0; }
 </style>
 {{/block}}
 {{block 'main'}}
-<div class="login-scene{{if !theme.files.character}} fallback-scene{{/if}}" data-theme="{{theme.id}}">
-  <div class="scene-window"><div class="scene-stage">
-  {{if theme.files.background}}<img class="country-background" src="{{_res_path}}/qrCode/{{theme.files.background}}" alt="地区风景" />{{/if}}
-  <header class="scene-heading">
-    <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M10 23V10h13M41 10h13v13M54 41v13H41M23 54H10V41" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M20 29L32 17l12 12-12 18z" fill="currentColor"/><path d="M26 31h12M32 25v16" stroke="#fff" stroke-width="2.5"/></svg>
-    <div><h1 class="heading-title">逍遥 · 米游社扫码登录</h1><p class="heading-subtitle">XIAOYAO · MIHOYO LOGIN</p></div>
-  </header>
-  {{if theme.files.character}}<img class="character" src="{{_res_path}}/qrCode/{{theme.files.character}}" alt="角色" />{{/if}}
-  <div class="qr-surface"><canvas id="login-qr" width="1120" height="1120"></canvas></div>
-  {{if theme.files.character}}<div class="speech"><p class="speech-main">请用米游社 App<br/>扫码登录哦！</p></div>{{else}}<div class="fallback-instruction">请用米游社 App 扫码登录</div>{{/if}}
-  <footer class="safety-note">
-    <svg class="safety-icon" viewBox="0 0 40 40" aria-hidden="true"><path d="M18 5a2.3 2.3 0 014 0l15 27a2.5 2.5 0 01-2 4H5a2.5 2.5 0 01-2-4z" fill="none" stroke="currentColor" stroke-width="2.8"/><path d="M20 14v10" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><circle cx="20" cy="29" r="1.9" fill="currentColor"/></svg>
-    <div><p class="safety-title">仅扫描自己发起的二维码</p><p class="safety-detail">请勿转发或代扫 · 确认当前机器人可信</p></div>
-  </footer>
-  </div></div>
+<div class="login-scene" data-theme="{{theme.id}}">
+  {{if theme.files.background}}<img class="game-background" src="{{_res_path}}/qrCode/{{theme.files.background}}" alt="" />{{/if}}
+  <div class="scene-veil"></div>
+  <section class="scan-panel">
+    <div class="scan-caption"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M2 12h20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><p>打开米游社 App 扫一扫</p></div>
+    <div class="qr-surface"><canvas id="login-qr" width="864" height="864"></canvas></div>
+    <div class="scan-steps"><span><b>1</b>扫一扫</span><i>›</i><span><b>2</b>确认登录</span><i>›</i><span><b>3</b>绑定完成</span></div>
+  </section>
+  <footer class="scene-footer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 6v6c0 5-9 10-9 10S3 17 3 12V6z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m8 12 3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span class="safety-note">仅扫描自己发起的二维码 · 请勿转发或代扫</span></footer>
   <div class="qr-source" id="qr-source"></div>
 </div>
 <script src="{{_res_path}}/qrCode/js/jquery-1.10.2.min.js"></script>
 <script src="{{_res_path}}/qrCode/js/jquery.qrcode.min.js"></script>
 <script>
 // Reuse the installed QR encoder. Paint modules onto a pixel-aligned canvas
-// with a four-module quiet zone. The theme is selected once per login request;
-// the character and its matching region background stay paired.
+// with a four-module quiet zone. Background scenery never covers the code.
 var qrUrl = {{@ qrUrlJson}};
 // The installed encoder writes 8-bit bytes; bridge Unicode URLs to UTF-8
 // without changing ordinary percent-encoded login URLs.
@@ -63,7 +49,7 @@ if (typeof TextEncoder === 'function') {
 } else {
   qrText = unescape(encodeURIComponent(qrUrl));
 }
-$('#qr-source').qrcode({width:560,height:560,text:qrText,correctLevel:2,render:'table'});
+$('#qr-source').qrcode({width:560,height:560,text:qrText,correctLevel:0,render:'table'});
 var rows = document.querySelectorAll('#qr-source tr');
 var canvas = document.getElementById('login-qr');
 var context = canvas.getContext('2d');

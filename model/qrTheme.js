@@ -3,10 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const resourceRoot = fileURLToPath(new URL('../resources/qrCode/', import.meta.url))
-const fallbackTheme = {
-  id: 'default', color: '#376fbd', files: {},
-  backgroundPosition: '50%', backgroundBrightness: 1,
-}
+const fallbackTheme = { id: 'default', color: '#536bb4', soft: '#edf1fb', files: {} }
 let themes = []
 try {
   const parsed = JSON.parse(fs.readFileSync(path.join(resourceRoot, 'themes.json'), 'utf8'))
@@ -16,7 +13,7 @@ try {
 }
 
 function safeAsset(file) {
-  return typeof file === 'string' && /^assets\/[a-z0-9-]+\.(?:png|jpg)$/.test(file)
+  return typeof file === 'string' && /^assets\/[a-z0-9-]+\.(?:png|jpg|webp)$/.test(file)
 }
 
 function pick(items, random) {
@@ -25,20 +22,13 @@ function pick(items, random) {
   return items[Math.min(items.length - 1, Math.floor(fraction * items.length))]
 }
 
-/** 为一次登录固定角色与同地区风景。仅展示随机，不涉及账号选择。 */
+/** 每次出码随机选择一张本地官方场景背景；素材缺失不阻断登录。 */
 export function selectQrTheme({ themeList = themes, random = Math.random, exists = fs.existsSync, root = resourceRoot } = {}) {
-  const assetExists = file => safeAsset(file) && exists(path.join(root, file))
-  const available = []
-  for (const theme of Array.isArray(themeList) ? themeList : []) {
-    if (!theme?.files || !assetExists(theme.files.character)) continue
-    const backgrounds = (Array.isArray(theme.backgroundPool) ? theme.backgroundPool : [])
-      .filter(background => assetExists(background?.file))
-    if (backgrounds.length) available.push({ theme, backgrounds })
-  }
+  const available = (Array.isArray(themeList) ? themeList : []).filter(theme =>
+    safeAsset(theme?.files?.background) && exists(path.join(root, theme.files.background)))
   if (!available.length) return { ...fallbackTheme, files: {} }
-  const { theme, backgrounds } = pick(available, random)
-  const background = pick(backgrounds, random)
-  return { ...theme, files: { ...theme.files, background: background.file } }
+  const theme = pick(available, random)
+  return { ...fallbackTheme, ...theme, files: { background: theme.files.background } }
 }
 
 /** 以 JSON 字符串嵌入脚本，保留 &/引号/中文，防止 </script> 提前结束。 */

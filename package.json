@@ -1,0 +1,10 @@
+{
+  "name": "xiaoyao-cvs-plugin",
+  "version": "2.4.0",
+  "private": true,
+  "type": "module",
+  "optionalDependencies": {
+    "qrcode": "^1.5.4",
+    "sharp": "^0.34.5"
+  }
+}
