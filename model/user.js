@@ -11,6 +11,7 @@ import {
     Data
 } from "../components/index.js";
 import { pathToFileURL } from 'node:url'
+import { bindAccountDevice } from './deviceBinding.js'
 
 const _path = process.cwd();
 const plugin = "xiaoyao-cvs-plugin";
@@ -189,6 +190,17 @@ export default class user {
                 res = await this.getData('getLtoken', { cookies: this.cookies }, false)
                 v2Sk = await this.getData('getByStokenV2', { headers: { Cookie: this.cookies } }, false)
             }
+            // 角色查询前登记当前账号设备，避免刚扫码的账号没有可用查询设备。
+            let device = null
+            let deviceWarning = false
+            const accountId = this.e?.sk?.get('stuid') || this.e.stuid
+            try {
+                device = await bindAccountDevice(accountId, this.e.cookie)
+                logger.mark(`[扫码登录][设备绑定] 账号 ${accountId} 设备登记成功`)
+            } catch (error) {
+                deviceWarning = true
+                logger.warn(`[扫码登录][设备绑定] ${error?.stage || '设备登记失败'}${Number.isFinite(error?.code) ? ` (${error.code})` : ''}`)
+            }
             let list = []
             for (let item of ['崩坏星穹铁道', '原神']) {
                 let result = await this.getData("userGameInfo", this.getDataList(item)[0], false)
@@ -199,7 +211,7 @@ export default class user {
             }
             if (list.length == 0) {
                 logger.error(`[扫码登录] qq:${this.e.user_id} 未查询到任何游戏角色`)
-                await this.e.reply(`未查询到该账号下的游戏角色，绑定失败~`)
+                await this.e.reply(`未查询到该账号下的游戏角色，绑定失败~${deviceWarning ? '\n设备登记未成功，请稍后重新扫码重试。' : ''}`)
                 return false;
             }
             let uids = []
@@ -216,16 +228,18 @@ export default class user {
                     userId: this.e.user_id,
                     is_sign: true,
                     region_name: s.region_name,
-                    region: s.region
+                    region: s.region,
+                    ...(device ? { device_id: device.device_id, device_fp: device.device_fp } : {})
                 }
                 await gsCfg.saveBingStoken(this.e.user_id, datalist)
             }
             let msg = `${uids.join('\n')}\n绑定成功~`;
+            msg += deviceWarning ? '\n设备登记未成功，请稍后重新扫码重试。' : '\n查询设备已绑定（该账号所有 UID 共用）'
             msg += '\n【#ck查询】查看已绑定的账号'
             msg += '\n【#我的stoken】查看登录凭证'
             msg += '\n【#删除stoken】删除绑定信息'
             msg += '\n【#更新抽卡记录】更新抽卡记录'
-            this.e.reply(msg)
+            await this.e.reply(msg)
             return true;
         }
         return false;

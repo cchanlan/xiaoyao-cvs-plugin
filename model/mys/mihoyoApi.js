@@ -13,6 +13,7 @@ import {
 import fetch from "node-fetch"
 import mys from "./mysTool.js"
 import crypto from "crypto";
+import { getBoundDevice, getCookieAccount, getDeviceHeaders } from '../deviceBinding.js'
 const _path = process.cwd();
 const DEVICE_ID = utils.randomString(32).toUpperCase();
 const DEVICE_NAME = utils.randomString(_.random(1, 10));
@@ -367,6 +368,14 @@ export default class miHoYoApi {
 			default:
 				header = {}
 				break;
+		}
+		const accountId = getCookieAccount(this.cookie) || getCookieAccount(this.cookies)
+		if (accountId) {
+			try {
+				header = { ...header, ...getDeviceHeaders(getBoundDevice(accountId)) }
+			} catch {
+				logger.warn('[米游社接口] 读取已绑定的查询设备失败')
+			}
 		}
 		return header;
 	}
