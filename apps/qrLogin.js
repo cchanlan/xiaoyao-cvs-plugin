@@ -11,6 +11,7 @@ import {
 import { pathToFileURL } from 'node:url'
 import { createQrRenderData } from '../model/qrTheme.js'
 import { renderQrWithFallback } from '../model/qrImage.js'
+import { switchScannedUidToMain } from '../model/uidSwitch.js'
 const _path = process.cwd();
 
 export const rule = {
@@ -85,6 +86,15 @@ export async function bindSkCK(e, res) {
 		let genshinUser = `${_path}/plugins/genshin/model/user.js`
 		let userck = (await import(pathToFileURL(genshinUser).href)).default
 		await (new userck(e)).bing()
+		try {
+			const switched = await switchScannedUidToMain(e, res?.cookie || res?.stoken)
+			if (switched.length) {
+				const gameName = { gs: '原神', sr: '星穹铁道', zzz: '绝区零' }
+				logger.mark(`[扫码登录] 已切换当前UID：${switched.map(item => `${gameName[item.game] || item.game} ${item.uid}`).join('，')}`)
+			}
+		} catch (error) {
+			logger.warn(`[扫码登录] 自动切换当前UID失败：${error?.message || '未知错误'}`)
+		}
 	} else {
 		let {
 			bingCookie
